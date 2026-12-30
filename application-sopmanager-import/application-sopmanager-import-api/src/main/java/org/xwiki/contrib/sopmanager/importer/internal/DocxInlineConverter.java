@@ -89,6 +89,8 @@ public class DocxInlineConverter
 
     private static final String RUN = "r";
 
+    private static final String TEXT = "t";
+
     private static final String RUN_PROPERTIES = "rPr";
 
     private static final String FIELD_CHARACTER = "fldCharType";
@@ -210,16 +212,39 @@ public class DocxInlineConverter
 
     private void convertRun(Element run, List<Segment> segments, List<Block> after, FieldState fields)
     {
-        Segment segment = new Segment(getFormats(child(run, RUN_PROPERTIES)));
+        Element properties = child(run, RUN_PROPERTIES);
+        Segment segment = new Segment(getFormats(properties));
+        String symbolFont = getSymbolFont(properties);
         for (Element content : children(run)) {
             if (is(content, "fldChar")) {
+                // A check box form field has no result to display: its box is displayed instead.
+                addCheckBox(content, segment.blocks);
                 updateFields(fields, attribute(content, FIELD_CHARACTER));
-            } else if (!fields.instruction) {
+            } else if (fields.instruction) {
+                continue;
+            } else if (symbolFont != null && is(content, TEXT)) {
+                // Text typed in a symbol font: "o" is a check box in Wingdings.
+                segment.blocks.addAll(text(DocxSymbols.text(symbolFont, content.getTextContent())));
+            } else {
                 convertRunContent(content, segment.blocks, after);
             }
         }
         if (!segment.blocks.isEmpty()) {
             segments.add(segment);
+        }
+    }
+
+    /**
+     * Adds the box of a check box form field (FORMCHECKBOX), as Word displays it: ☐, or ☒ when it is checked.
+     */
+    private static void addCheckBox(Element fieldCharacter, List<Block> blocks)
+    {
+        Element checkBox = child(child(fieldCharacter, "ffData"), "checkBox");
+        if (checkBox != null) {
+            String checkedProperty = "checked";
+            boolean checked = child(checkBox, checkedProperty) != null ? isOn(checkBox, checkedProperty)
+                : isOn(checkBox, "default");
+            blocks.add(new WordBlock(checked ? DocxSymbols.CHECKED_BOX : DocxSymbols.BOX));
         }
     }
 
@@ -263,7 +288,7 @@ public class DocxInlineConverter
     private static boolean convertText(Element content, List<Block> blocks)
     {
         boolean converted = true;
-        if (is(content, "t")) {
+        if (is(content, TEXT)) {
             blocks.addAll(text(content.getTextContent()));
         } else if (is(content, "tab")) {
             blocks.add(new SpaceBlock());
@@ -271,6 +296,9 @@ public class DocxInlineConverter
             blocks.add(new NewLineBlock());
         } else if (is(content, "noBreakHyphen")) {
             blocks.add(new SpecialSymbolBlock('-'));
+        } else if (is(content, "sym")) {
+            // A character of a symbol font, e.g. the check boxes of a checklist.
+            blocks.addAll(text(DocxSymbols.symbol(attribute(content, "font"), attribute(content, "char"))));
         } else {
             converted = false;
         }
@@ -373,6 +401,23 @@ public class DocxInlineConverter
                     return width > 0 ? String.valueOf(width) : null;
                 } catch (NumberFormatException e) {
                     return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @return the symbol font of a run (e.g. Wingdings), {@code null} if its text is not in a symbol font
+     */
+    private static String getSymbolFont(Element properties)
+    {
+        Element fonts = properties == null ? null : child(properties, "rFonts");
+        if (fonts != null) {
+            for (String type : List.of("ascii", "hAnsi")) {
+                String font = attribute(fonts, type);
+                if (DocxSymbols.isSymbolFont(font)) {
+                    return font;
                 }
             }
         }

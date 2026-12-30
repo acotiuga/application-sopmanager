@@ -340,6 +340,54 @@ class DocxReaderTest
             + "1. Ab zehn", render(docx.content()));
     }
 
+    @Test
+    void readSymbols() throws Exception
+    {
+        String body =
+            // A checklist, as the office server converts it from a Word 97-2003 document.
+            paragraph(symbol("Wingdings", "F06F") + "<w:r><w:t xml:space=\"preserve\"> Ja </w:t></w:r>"
+                + symbol("Wingdings", "F06F") + "<w:r><w:t xml:space=\"preserve\"> Nein</w:t></w:r>")
+            + paragraph("<w:r><w:t xml:space=\"preserve\">Check </w:t></w:r>" + symbol("Wingdings", "F0FC")
+                + symbol("Wingdings", "F0E0") + symbol("Wingdings 2", "F052"))
+            // Text typed in a symbol font, and a symbol of a font with Unicode characters.
+            + paragraph("<w:r><w:rPr><w:rFonts w:ascii=\"Wingdings\" w:hAnsi=\"Wingdings\"/></w:rPr>"
+                + "<w:t xml:space=\"preserve\">o þ</w:t></w:r>"
+                + "<w:r><w:t xml:space=\"preserve\"> 5 </w:t></w:r>" + symbol("Symbol", "F06D")
+                + "<w:r><w:t>g</w:t></w:r>" + symbol("Arial", "00B0"))
+            // Check box form fields, as the office server converts them: no result, checked or not.
+            + paragraph(checkBox("") + "<w:r><w:t xml:space=\"preserve\"> Ja </w:t></w:r>"
+                + checkBox("<w:checked/>") + "<w:r><w:t xml:space=\"preserve\"> Nein </w:t></w:r>"
+                + checkBox("<w:default w:val=\"1\"/><w:checked w:val=\"0\"/>")
+                + checkBox("<w:default w:val=\"1\"/>"))
+            // A symbol with no Unicode equivalent here, and an invalid one.
+            + paragraph(symbol("Wingdings", "F021") + symbol("Wingdings", "x"));
+        Path file = this.folder.resolve("symbols.docx");
+        write(file, Map.of("word/document.xml", "<w:document " + W + "><w:body>" + body + "</w:body></w:document>",
+            "word/_rels/document.xml.rels", String.format(RELATIONSHIPS, "")));
+
+        ImportedDocument docx = new DocxReader(new DocxPackage(file)).read();
+
+        assertEquals("☐ Ja ☐ Nein\n\n"
+            + "Check ✔➔☑\n\n"
+            + "☐ ☑ 5 μg°\n\n"
+            + "☐ Ja ☒ Nein ☐☒\n\n"
+            + DocxSymbols.UNKNOWN, render(docx.content()));
+    }
+
+    private static String checkBox(String state)
+    {
+        return "<w:r><w:fldChar w:fldCharType=\"begin\"><w:ffData><w:name w:val=\"Bookmark\"/><w:enabled/>"
+            + "<w:checkBox><w:sizeAuto/>" + state + "</w:checkBox></w:ffData></w:fldChar></w:r>"
+            + "<w:r><w:instrText xml:space=\"preserve\"> FORMCHECKBOX </w:instrText></w:r>"
+            + "<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:bookmarkStart w:id=\"0\" w:name=\"Bookmark\"/>"
+            + "<w:bookmarkEnd w:id=\"0\"/><w:r/><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
+    }
+
+    private static String symbol(String font, String code)
+    {
+        return "<w:r><w:sym w:font=\"" + font + "\" w:char=\"" + code + "\"/></w:r>";
+    }
+
     private static String numbered(String text, int numId, int level)
     {
         return listItem(text, level).replace("w:numId w:val=\"1\"", "w:numId w:val=\"" + numId + "\"");
